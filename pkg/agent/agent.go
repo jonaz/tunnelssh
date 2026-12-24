@@ -70,7 +70,7 @@ func (a *Agent) run(pCtx context.Context) error {
 
 	u := fmt.Sprintf("%s/agent/websocket-v1?id=%s", a.Master, a.ID)
 	logrus.Debugf("connecting to websocket: %s", u)
-	wsClient, _, err := wsdial.Dial(ctx, u, http.Header{
+	wsClient, _, err := wsdial.DialAnyTime(ctx, u, http.Header{
 		"X-IPS": {strings.Join(getLocalIps(), ",")},
 	})
 	if err != nil {
