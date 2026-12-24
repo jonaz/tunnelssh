@@ -21,6 +21,9 @@ import (
 
 const day = 24 * time.Hour
 
+// handshakeDelay makes the servers' TLS handshake slow. Set it before serve.
+var handshakeDelay time.Duration
+
 type ca struct {
 	cert *x509.Certificate
 	key  *ecdsa.PrivateKey
@@ -77,13 +80,24 @@ func serve(t *testing.T, signer *ca, from, to time.Time, ip string) string {
 	}, signer)
 	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if c, err := websocket.Accept(w, r, nil); err == nil {
+			_ = c.Write(r.Context(), websocket.MessageText, []byte("hello"))
 			c.Close(websocket.StatusNormalClosure, "")
 		}
 	}))
-	srv.TLS = &tls.Config{Certificates: []tls.Certificate{{Certificate: [][]byte{cert.Raw}, PrivateKey: key}}}
+	srv.TLS = &tls.Config{
+		Certificates: []tls.Certificate{{Certificate: [][]byte{cert.Raw}, PrivateKey: key}},
+		GetConfigForClient: func(*tls.ClientHelloInfo) (*tls.Config, error) {
+			time.Sleep(handshakeDelay)
+			return nil, nil
+		},
+	}
 	srv.StartTLS()
 	t.Cleanup(srv.Close)
 	return "wss" + strings.TrimPrefix(srv.URL, "https")
+}
+
+func dialAnyTime(ctx context.Context, u string, header http.Header) (*websocket.Conn, *http.Response, error) {
+	return DialAnyTime(ctx, 5*time.Second, u, header)
 }
 
 func TestDialAnyTime(t *testing.T) {
@@ -115,7 +129,7 @@ func TestDialAnyTime(t *testing.T) {
 				name string
 				dial func(context.Context, string, http.Header) (*websocket.Conn, *http.Response, error)
 				want bool
-			}{{"Dial", Dial, tt.dial}, {"DialAnyTime", DialAnyTime, tt.anyTime}} {
+			}{{"Dial", Dial, tt.dial}, {"DialAnyTime", dialAnyTime, tt.anyTime}} {
 				c, _, err := d.dial(ctx, u, nil)
 				if err == nil {
 					c.CloseNow()
@@ -125,5 +139,24 @@ func TestDialAnyTime(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// Each attempt has the whole timeout, and the connection outlives it.
+func TestDialAnyTimeOnASlowLink(t *testing.T) {
+	const timeout = time.Second
+	handshakeDelay = timeout * 6 / 10
+	t.Cleanup(func() { handshakeDelay = 0 })
+	trusted := newCA(t)
+	trust(t, trusted)
+	u := serve(t, trusted, time.Now().Add(9*day), time.Now().Add(99*day), "127.0.0.1")
+	c, _, err := DialAnyTime(context.Background(), timeout, u, nil)
+	if err != nil {
+		t.Fatalf("dial: %s", err)
+	}
+	defer c.CloseNow()
+	time.Sleep(timeout)
+	if _, msg, err := c.Read(context.Background()); err != nil || string(msg) != "hello" {
+		t.Fatalf("read %q, %v after the timeout", msg, err)
 	}
 }

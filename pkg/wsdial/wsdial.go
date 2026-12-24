@@ -55,18 +55,29 @@ func dial(ctx context.Context, client *http.Client, u string, header http.Header
 // A machine without a battery-backed clock and without NTP can be weeks off,
 // and the tunnel may be the only way in to fix it. The price is that a
 // certificate that really has expired is accepted too.
-func DialAnyTime(ctx context.Context, u string, header http.Header) (*websocket.Conn, *http.Response, error) {
-	c, resp, err := Dial(ctx, u, header)
+//
+// timeout is for each of the two attempts. Shared between them, a link where
+// one takes more than half of it would never connect.
+func DialAnyTime(ctx context.Context, timeout time.Duration, u string, header http.Header) (*websocket.Conn, *http.Response, error) {
+	c, resp, err := dialTimeout(ctx, timeout, httpClient, u, header)
 	issued, ok := refusedForDates(err)
 	if !ok {
 		return c, resp, err
 	}
 	logrus.Warnf("the clock (%s) or the server's certificate is wrong, connecting without checking the certificate's dates: %s",
 		time.Now().UTC().Format(time.RFC3339), err)
-	return dial(ctx, newHTTPClient(&tls.Config{
+	return dialTimeout(ctx, timeout, newHTTPClient(&tls.Config{
 		RootCAs: rootCAs,
 		Time:    func() time.Time { return issued },
 	}), u, header)
+}
+
+// dialTimeout is dial with a timeout for the handshake. The connection
+// outlives it.
+func dialTimeout(ctx context.Context, timeout time.Duration, client *http.Client, u string, header http.Header) (*websocket.Conn, *http.Response, error) {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	return dial(ctx, client, u, header)
 }
 
 // refusedForDates reports whether err is a server certificate outside its
