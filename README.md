@@ -1,6 +1,14 @@
 # tunnelssh
 reverse tunnels ssh over websocket
 
+## Agents with a wrong clock
+
+An agent connects even when its clock is so wrong that the master's
+certificate looks expired or not yet valid, since the tunnel may be the only
+way in to set the clock. It still checks the certificate's issuer and host
+name, and logs a warning. It then also accepts a certificate that really has
+expired. `proxy` always checks the dates.
+
 ## Master metrics
 
 `tunnelssh master --metrics-addr :9182` serves Prometheus metrics at

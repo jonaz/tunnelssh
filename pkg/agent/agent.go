@@ -44,6 +44,9 @@ func NewAgentFromContext(c *cli.Context) *Agent {
 	return m
 }
 
+// dialTimeout is how long each attempt to connect to the master may take.
+const dialTimeout = 10 * time.Second
+
 // retryDelay is how long Run waits before reconnecting to the master.
 var retryDelay = 5 * time.Second
 
@@ -65,12 +68,9 @@ func (a *Agent) Run(pCtx context.Context) error {
 }
 
 func (a *Agent) run(pCtx context.Context) error {
-	ctx, cancel := context.WithTimeout(pCtx, time.Second*10)
-	defer cancel()
-
 	u := fmt.Sprintf("%s/agent/websocket-v1?id=%s", a.Master, a.ID)
 	logrus.Debugf("connecting to websocket: %s", u)
-	wsClient, _, err := wsdial.Dial(ctx, u, http.Header{
+	wsClient, _, err := wsdial.DialAnyTime(pCtx, dialTimeout, u, http.Header{
 		"X-IPS": {strings.Join(getLocalIps(), ",")},
 	})
 	if err != nil {
